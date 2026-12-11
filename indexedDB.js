@@ -1612,27 +1612,36 @@ async function checkBranchAndRedirect() {
     }
 }
 
-// ✅ Refresh IndexedDB every 1 minute without redirect
+// Keep the visible catalogue current without modifying the order being taken.
+async function refreshMenuInBackground() {
+    if (document.visibilityState === 'hidden' || !window.POSNIC?.session?.active) return;
+    const branches = await getData(BRANCH_STORE);
+    if (!branches.length) return;
+    const branchId = branches[0].id;
+    const scope = menuSyncScope(branchId);
+    const before = JSON.stringify(await getData('products'));
+    const previous = CaptainMenuSync.last(branchId)?.at;
+    const refreshed = await CaptainMenuSync.refresh(branchId);
+    if (!refreshed || scope !== menuSyncScope(branchId)) return;
+    if (CaptainMenuSync.last(branchId)?.at !== previous && document.getElementById('product-list')) {
+        // An unchanged catalogue must not rebuild the menu under a waiter's finger.
+        const after = JSON.stringify(await getData('products'));
+        if (before === after || scope !== menuSyncScope(branchId)) return;
+        await loadProducts(() => scope === menuSyncScope(branchId));
+    }
+}
+
 (async () => {
     /* config.js chooses the server synchronously, so there is nothing to await
        before the first request. */
     await checkBranchAndRedirect();
 
-    setInterval(async () => {
-        console.log("🔄 Checking for product updates...");
-        const branches = await getData(BRANCH_STORE);
-        if (!branches.length) return;
-
-        if (window.location.pathname.includes('products')) {
-            const input = document.getElementById('product-search-input');
-            if (input && input.value.trim() !== '') {
-                console.log("⏸ Skipping product refresh because search is active");
-                return;
-            }
-        }
-
-        await fetchAndStoreBranch(branches[0].id, false, false);
-    }, 20000); // 20,000 ms = 20 seconds
+    const refresh = () => refreshMenuInBackground().catch(error => {
+        console.warn('Menu refresh failed; keeping the saved menu and order.', error);
+    });
+    setInterval(refresh, 20000);
+    document.addEventListener('visibilitychange', refresh);
+    window.addEventListener('online', refresh);
 })();
 
 // ✅ Run branch check on page load
