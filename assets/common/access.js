@@ -2,7 +2,7 @@
   "use strict";
   // Keep local till traffic on the connected Wi-Fi even when Android chooses
   // cellular as its Internet network. Cloud requests retain their usual route.
-  host.CaptainFetch = async function (url, options = {}) {
+  async function transport(url, options = {}) {
     const parsed = new URL(url, host.location?.href || 'http://localhost');
     const parts = parsed.hostname.split('.').map(Number);
     const local = /^\d+\.\d+\.\d+\.\d+$/.test(parsed.hostname) &&
@@ -34,6 +34,29 @@
       return new Response([204,205,304].includes(result.status) ? null : bytes,
         { status: result.status, headers: result.headers });
     } finally { options.signal?.removeEventListener('abort', abort); }
+  }
+  host.CaptainFetch = async function (url, options = {}) {
+    const parsed = new URL(url, host.location?.href || 'http://localhost');
+    const login = parsed.pathname === '/api/users/kioskMobileLogin' &&
+      String(options.method || 'GET').toUpperCase() === 'POST';
+    if (!login) return transport(url, options);
+    // Password login does not need an existing browser session. Some native
+    // transports still attach cookies, so honour the server's CSRF challenge
+    // once, only after it explicitly rejected this login before authentication.
+    const request = { ...options, credentials: 'omit', redirect: 'error' };
+    const response = await transport(url, request);
+    const token = response.headers?.get('X-CSRF-TOKEN');
+    if (response.status !== 403 || !token) return response;
+    let error;
+    try { error = await response.clone().json(); } catch (_) { return response; }
+    // Legacy wire-protocol discriminator, not interface copy to translate.
+    if (error?.code !== 'CSRF_TOKEN_MISMATCH' &&
+        error?.message !== 'Your session security token is missing or expired. Refresh and try again.') return response;
+    const headers = new Headers(request.headers || {});
+    headers.set('X-XSRF-TOKEN', token);
+    // Keep the token in this attempt only, on the same server and transport.
+    // Never replay orders, network failures or other authorization refusals.
+    return transport(url, { ...request, headers });
   };
   // Check the same authorization used by the orders screen before saving a grant.
   // The credential is sent only to the server which just issued it.

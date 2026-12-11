@@ -48,5 +48,6 @@
   "history photos",
   "history-action-sheet history-photo-sheet",
   "photos home",
-  "setup-hint setup-session-help"
+  "setup-hint setup-session-help",
+  "Your session security token is missing or expired. Refresh and try again."
 ]
