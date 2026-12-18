@@ -11,7 +11,7 @@ test('search, add and save send the menu base price, never final_price', async (
   let matches;
   const ctx = vm.createContext({
     console, crypto: require('node:crypto'), window: {}, STORE_NAME: 'products',
-    getData: async () => [{ id: 'paratha', name: 'Paratha', price: 45, final_price: 47.25 }],
+    catalogueProducts: async () => [{ id: 'paratha', name: 'Paratha', price: 45, final_price: 47.25 }],
     document: { getElementById: () => ({}) },
     renderProductSuggestions: products => { matches = products; },
     editingOrder: { items: [] }, renderCurrentOrderItems() {}, updateOrderTotal() {},

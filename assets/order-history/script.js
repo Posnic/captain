@@ -363,7 +363,7 @@ async function searchProducts(query) {
     }
 
     try {
-        const allProducts = await getData(STORE_NAME);
+        const allProducts = await catalogueProducts();
 
         /*
          * THE SAME SEARCH THE MENU USES, not a second one.
@@ -2579,7 +2579,7 @@ async function openItemPicker() {
     if (rail) { rail.innerHTML = ''; rail.hidden = true; }
 
     try {
-        const products = await getData(STORE_NAME);
+        const products = await catalogueProducts();
         if (!valid()) return;
         if (!products || !products.length) {
             body.innerHTML = MenuView.nothing(

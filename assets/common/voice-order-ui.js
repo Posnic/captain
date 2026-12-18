@@ -133,7 +133,7 @@
     if (typeof getData !== 'function') return [];
     try {
       const stored = await getData('products');
-      return Array.isArray(stored) && stored.length ? ItemSearch.index(stored) : [];
+      return Array.isArray(stored) && stored.length ? ItemSearch.index(stored.filter(row => row && row.instant !== true)) : [];
     } catch (e) {
       return [];
     }

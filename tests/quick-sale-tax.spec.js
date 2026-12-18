@@ -20,6 +20,9 @@ for (const theme of ['light', 'dark']) test(`quick sale previews added tax, pres
   await page.locator('#ask-price-ok').click();
   await expect.poll(()=>created?.quick_sale_tax?.rate).toBe(5);
   await expect.poll(()=>page.evaluate(async()=> (await getCartData()).find(x=>x.id==='quick-tax')?.final_price)).toBe(105);
+  await page.evaluate(() => loadProducts());
+  expect(await page.evaluate(async () => (await catalogueProducts()).some(p => p.id === 'quick-tax'))).toBe(false);
+  await expect(page.locator('.dish[data-id="quick-tax"]')).toHaveCount(0);
   await page.goto('/cart.html');
   await page.waitForFunction(()=>typeof checkout==='function');
   const line=await page.evaluate(async()=> (await getCartData()).find(x=>x.id==='quick-tax'));

@@ -977,7 +977,8 @@ async function addOneOff(said) {
         if (answer === null) return;
 
         try {
-            const branchId = localStorage.getItem('branch_id') || '';
+            const branchId = localStorage.getItem('branch_id');
+            if (!branchId) return;
             const data = await POSNIC.api.post('/items/soldOut', {
                 item: id,
                 off: answer,
@@ -986,19 +987,14 @@ async function addOneOff(said) {
 
             if (data.type !== 'success') throw new Error(data.message || 'Could not change it');
 
-            /*
-             * The cached menu is what every screen here draws from, so it is
-             * updated before anything is redrawn. The next sync from the till
-             * confirms it; this is so the waiter who just said it sees it.
-             */
+            // Update this phone immediately, then recover the actual limits
+            // from the till when lifting a kitchen hold.
             const stored = await getProductById(id);
             if (stored) {
                 stored.sold_out_today = answer;
-                /* saveOne, NOT saveData: saving one dish through the whole-menu
-                   door deleted the menu and left this row alone. */
                 await saveOne(STORE_NAME, [stored]);
             }
-
+            if (!answer) await window.CaptainMenuSync.refresh(localStorage.getItem('kiosk_selected_branch') || branchId, { force: true });
             await loadProducts();
             if (typeof applyProductFilter === 'function') applyProductFilter();
         } catch (error) {

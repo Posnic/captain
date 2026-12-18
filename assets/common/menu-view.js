@@ -190,6 +190,7 @@
 
   /** Whether it can be ordered, and what to say if not. */
   function stock(product, inCart) {
+    if (product.sold_out_today === true) return { out: true, left: null };
     const unlimited = product.negative_stock === true;
     const have = Number(product.available_quantity) || 0;
     if (unlimited) return { out: false, left: null };
