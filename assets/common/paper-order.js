@@ -32,7 +32,7 @@
     if(dialog){dialog.remove();dialog=null;}
     draftScope=scope();
     try {
-      [menu, draft] = await Promise.all([getData('products'), storage()]);
+      [menu, draft] = await Promise.all([catalogueProducts(), storage()]);
       menu=Array.isArray(menu)?menu:[]; tables=[];
       draft=draft||{id:crypto.randomUUID(),rows:[],table:'',pax:'',original:''};
       for(const product of draft.extraProducts||[])if(!menu.some(p=>p.id===product.id))menu.push(product);

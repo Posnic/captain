@@ -86,6 +86,12 @@ test('plenty left is said by saying nothing', () => {
   assert.equal(MenuView.stock(dishOf({ available_quantity: 6 }), 0).left, null);
 });
 
+test('a kitchen hold overrides unlimited stock until the dish is put back', () => {
+  const dish = dishOf({ available_quantity: 0, negative_stock: true, sold_out_today: true });
+  assert.equal(MenuView.stock(dish, 0).out, true);
+  assert.equal(MenuView.stock({ ...dish, sold_out_today: false }, 0).out, false);
+});
+
 test('a shop that does not count stock is never sold out', () => {
   const always = dishOf({ available_quantity: 0, negative_stock: true });
   assert.deepEqual(MenuView.stock(always, 0), { out: false, left: null });

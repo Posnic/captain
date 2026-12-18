@@ -23,7 +23,7 @@
   /** Menu rows as the till stored them, or nothing if this phone has none. */
   async function menuRows() {
     try {
-      const rows = await getData('products');
+      const rows = await catalogueProducts();
       return Array.isArray(rows) ? rows : [];
     } catch (e) {
       return [];

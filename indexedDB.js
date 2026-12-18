@@ -613,6 +613,7 @@ async function fetchAndStoreBranch(branchId, redirect = true, refreshUI = true, 
                         ...window.PosnicItemText.snapshot(item),
                         available_quantity: item.available_quantity || 0,
                         negative_stock: !!item.negative_stock,
+                        sold_out_today: item.sold_out_today === true,
                         // ✅ use backend fields as-is
                         price: parseFloat(item.final_price) || 0,   // display amount
                         selling_price: Number(item.price),
@@ -1241,8 +1242,13 @@ async function updateCartQuantityNow(id, change) {
  * jump you to a section, and scrolling to a section lights the chip. Nothing
  * is ever rebuilt, so no place is ever lost. See assets/products/menu.js.
  */
+// Keep one-off rows for active and recovered carts, never as menu choices.
+async function catalogueProducts() {
+    return (await getData('products') || []).filter(row => row && row.instant !== true);
+}
+
 async function loadProducts(shouldRender = () => true) {
-    const storedProducts = await getData("products");
+    const storedProducts = await catalogueProducts();
     if (!shouldRender()) return;
 
     products = {};
