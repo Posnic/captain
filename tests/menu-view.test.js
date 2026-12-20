@@ -86,6 +86,24 @@ test('plenty left is said by saying nothing', () => {
   assert.equal(MenuView.stock(dishOf({ available_quantity: 6 }), 0).left, null);
 });
 
+test('menu import respects untracked items, counted stock and explicit kitchen holds', () => {
+  const source = require('node:fs').readFileSync(path.join(__dirname, '..', 'indexedDB.js'), 'utf8');
+  const normalize = require('node:vm').runInNewContext(
+    '(' + source.match(/function menuStockFields\(item\) \{[\s\S]*?\n\}/)[0] + ')'
+  );
+  for (const track_inventory of [false, 'false']) {
+    const dish = { track_inventory, available_quantity: 0, negative_stock: false };
+    assert.equal(MenuView.stock(normalize(dish), 2).out, false);
+    const held = normalize({ ...dish, sold_out_today: true, available_quantity: 4, negative_stock: true });
+    assert.equal(held.available_quantity, 0);
+    assert.equal(held.negative_stock, false);
+    assert.equal(MenuView.stock(held, 0).out, true);
+  }
+  assert.equal(MenuView.stock(normalize({ track_inventory: true, negative_stock: 'false' }), 0).out, true);
+  assert.equal(MenuView.stock(normalize({}), 0).out, true);
+  assert.equal(MenuView.stock(normalize({ available_quantity: 3 }), 1).left, 2);
+});
+
 test('a kitchen hold overrides unlimited stock until the dish is put back', () => {
   const dish = dishOf({ available_quantity: 0, negative_stock: true, sold_out_today: true });
   assert.equal(MenuView.stock(dish, 0).out, true);
