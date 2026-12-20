@@ -434,6 +434,17 @@ window.CaptainMenuSync = {
         return pending;
     }
 };
+// Older tills can send zero quantity without setting the legacy bypass flag.
+function menuStockFields(item) {
+    const held = item.sold_out_today === true;
+    const untracked = item.track_inventory === false || item.track_inventory === 'false';
+    return {
+        available_quantity: held ? 0 : (item.available_quantity || 0),
+        negative_stock: !held && (untracked || [true, 1, 'true', '1'].includes(item.negative_stock)),
+        sold_out_today: held,
+    };
+}
+
 async function fetchAndStoreBranch(branchId, redirect = true, refreshUI = true, preserveCart = false, options = {}) {
     const syncScope = menuSyncScope(branchId);
     try {
@@ -611,9 +622,7 @@ async function fetchAndStoreBranch(branchId, redirect = true, refreshUI = true, 
                         id: item.id?.$oid || item.id?.toString() || Date.now(),
                         name: item.name || "Unknown",
                         ...window.PosnicItemText.snapshot(item),
-                        available_quantity: item.available_quantity || 0,
-                        negative_stock: !!item.negative_stock,
-                        sold_out_today: item.sold_out_today === true,
+                        ...menuStockFields(item),
                         // ✅ use backend fields as-is
                         price: parseFloat(item.final_price) || 0,   // display amount
                         selling_price: Number(item.price),
@@ -1201,6 +1210,7 @@ async function updateCartQuantityNow(id, change) {
     if (!item) return;
     const storedProduct = storedProducts.find(product => product.id === cartProductId(item));
 
+    if (change > 0 && storedProduct?.sold_out_today === true) return;
     const allowNegative = storedProduct?.negative_stock === true;
     const totalStock = storedProduct?.available_quantity || 0;
 
@@ -1446,6 +1456,7 @@ async function updateQuantityNow(id, change, options) {
     if (quoted > 0) item.askedPrice = quoted;
     item.line_id = item.line_id || item.id;
 
+    if (change > 0 && storedProduct?.sold_out_today === true) return;
     const allowNegative = storedProduct?.negative_stock === true;
     const totalStock = storedProduct?.available_quantity || 0;
 

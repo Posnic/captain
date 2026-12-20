@@ -245,7 +245,7 @@ function renderFrequentItems(items) {
 
     const html = items.map(it => {
         const product = flatProducts.find(p => p.id === it.product_id);
-        if (!product) return '';
+        if (!product || product.sold_out_today === true) return '';
 
         const allowNegative = product.negative_stock === true;
         const available = product.available_quantity ?? product.stock ?? 0;
