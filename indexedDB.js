@@ -35,6 +35,7 @@ const PAYMENT_STORE = "payment";
 let db;
 let cart = {}; // ✅ Cart stored in IndexedDB
 let products = {};
+let displayedCatalogue = null;
 
 /*
  * A thumbnail that is always SOMETHING.
@@ -427,7 +428,7 @@ window.CaptainMenuSync = {
         const scope = menuSyncScope(branchId);
         if (menuRefreshFlights.has(scope)) return menuRefreshFlights.get(scope);
         const last = this.last(branchId);
-        if (!force && last && Date.now() - last.at < 20000) return Promise.resolve(true);
+        if (!force && last && Date.now() >= last.at && Date.now() - last.at < 20000) return Promise.resolve(true);
         const pending = fetchAndStoreBranch(branchId, false, false, true, { cacheOnly: true })
             .finally(() => menuRefreshFlights.delete(scope));
         menuRefreshFlights.set(scope, pending);
@@ -1294,6 +1295,7 @@ async function loadProducts(shouldRender = () => true) {
     const listEl = document.getElementById('product-list');
     if (!listEl || typeof MenuScreen === 'undefined' || typeof MenuView === 'undefined') return;
 
+    const rendered = JSON.stringify(storedProducts);
     const loader = document.getElementById('page-loader');
     // A menu/language refresh must keep the query the waiter is typing.
     const search = document.getElementById('product-search-input');
@@ -1301,6 +1303,7 @@ async function loadProducts(shouldRender = () => true) {
         ItemSearch.parseTerm(search.value.trim()).term.trim() &&
         typeof applyProductFilter === 'function') {
         await applyProductFilter();
+        if (shouldRender()) displayedCatalogue = rendered;
         if (loader) loader.style.display = 'none';
         return;
     }
@@ -1312,6 +1315,7 @@ async function loadProducts(shouldRender = () => true) {
             'Whoever set up the till needs to add them. Tap refresh once they have.'
         );
         $("#category-list").empty();
+        if (shouldRender()) displayedCatalogue = rendered;
         if (loader) loader.style.display = 'none';
         return;
     }
@@ -1322,6 +1326,7 @@ async function loadProducts(shouldRender = () => true) {
         ItemSearch.parseTerm(search.value.trim()).term.trim() &&
         typeof applyProductFilter === 'function') {
         await applyProductFilter();
+        if (shouldRender()) displayedCatalogue = rendered;
         if (loader) loader.style.display = 'none';
         return;
     }
@@ -1332,6 +1337,7 @@ async function loadProducts(shouldRender = () => true) {
         popular: window._frequentItemIds instanceof Set ? window._frequentItemIds : new Set(),
     });
 
+    displayedCatalogue = rendered;
     updateCart();
     if (loader) loader.style.display = 'none';
 }
@@ -1619,22 +1625,19 @@ async function checkBranchAndRedirect() {
 }
 
 // Keep the visible catalogue current without modifying the order being taken.
-async function refreshMenuInBackground() {
+async function refreshMenuInBackground(force = false) {
     if (document.visibilityState === 'hidden' || !window.POSNIC?.session?.active) return;
     const branches = await getData(BRANCH_STORE);
     if (!branches.length) return;
     const branchId = branches[0].id;
     const scope = menuSyncScope(branchId);
-    const before = JSON.stringify(await getData('products'));
-    const previous = CaptainMenuSync.last(branchId)?.at;
-    const refreshed = await CaptainMenuSync.refresh(branchId);
-    if (!refreshed || scope !== menuSyncScope(branchId)) return;
-    if (CaptainMenuSync.last(branchId)?.at !== previous && document.getElementById('product-list')) {
-        // An unchanged catalogue must not rebuild the menu under a waiter's finger.
-        const after = JSON.stringify(await getData('products'));
-        if (before === after || scope !== menuSyncScope(branchId)) return;
-        await loadProducts(() => scope === menuSyncScope(branchId));
-    }
+    const refreshed = await CaptainMenuSync.refresh(branchId, { force });
+    const current = () => scope === menuSyncScope(branchId) && window.POSNIC?.session?.active &&
+        document.visibilityState !== 'hidden';
+    if (!refreshed || !current() || !document.getElementById('product-list')) return;
+    // A different screen may have updated IndexedDB before this screen resumed.
+    const latest = JSON.stringify(await catalogueProducts());
+    if (current() && latest !== displayedCatalogue) await loadProducts(current);
 }
 
 (async () => {
@@ -1642,12 +1645,14 @@ async function refreshMenuInBackground() {
        before the first request. */
     await checkBranchAndRedirect();
 
-    const refresh = () => refreshMenuInBackground().catch(error => {
+    const refresh = () => refreshMenuInBackground(true).catch(error => {
         console.warn('Menu refresh failed; keeping the saved menu and order.', error);
     });
     setInterval(refresh, 20000);
     document.addEventListener('visibilitychange', refresh);
     window.addEventListener('online', refresh);
+    window.addEventListener('pageshow', event => { if (event.persisted) refresh(); });
+    document.addEventListener('resume', refresh);
 })();
 
 // ✅ Run branch check on page load

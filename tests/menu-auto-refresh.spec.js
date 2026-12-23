@@ -45,3 +45,26 @@ test('an unchanged catalogue keeps the rendered menu in place', async ({ page })
   });
   expect(await page.evaluate(() => document.querySelector('#product-list').firstElementChild === window.savedMenuNode)).toBe(true);
 });
+
+test('reconnect bypasses a recent success and refreshes the displayed price without changing a draft', async ({ page }) => {
+  await onTheMenu(page, 'nothing', { menu: menu() });
+  await page.evaluate(() => updateQuantity('milk', 1));
+  const draft = await page.evaluate(() => getCartData());
+  const changed = payload([]);
+  changed.data.products[0].items = [item('milk', 'Butter milk', 65)];
+  await page.route('**/items/accessQr', route => route.fulfill({ json: changed }));
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await expect(page.locator('#product-list')).toContainText('65');
+  expect(await page.evaluate(() => getCartData())).toEqual(draft);
+});
+
+test('an already refreshed cache still updates an older screen', async ({ page }) => {
+  await onTheMenu(page, 'nothing', { menu: menu() });
+  await page.route('**/items/accessQr', route => route.fulfill({ json: payload([item('tea','Lemon tea',50)]) }));
+  await page.evaluate(async () => {
+    const branch = (await getData(BRANCH_STORE))[0].id;
+    await CaptainMenuSync.refresh(branch, { force: true });
+    await refreshMenuInBackground();
+  });
+  await expect(page.locator('#product-list')).toContainText('Lemon tea');
+});
