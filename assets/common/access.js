@@ -207,6 +207,11 @@
               signal: controller.signal,
               redirect: "error",
             });
+            // The till can return a plain-text rate limit response before
+            // route verification. Preserve that status instead of marking Wi-Fi offline.
+            if (res.status === 429) {
+              throw Object.assign(new Error("Server answered 429"), { status: 429 });
+            }
             const data = await res.json();
             if (!res.ok)
               throw Object.assign(
@@ -647,7 +652,7 @@
             throw Object.assign(new Error("Unlock this phone first."), {code:"PIN_LOCKED"});
           showDisabled(error);
           last = error;
-          if (error.code === "PIN_LOCKED" || error.code === "CONNECTION_SIGNIN" || error.accessRefused) throw error;
+          if (error.status === 429 || error.code === "PIN_LOCKED" || error.code === "CONNECTION_SIGNIN" || error.accessRefused) throw error;
           if (
             attempted &&
             error.status &&
