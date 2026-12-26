@@ -778,6 +778,8 @@ test('floor waits for confirmation before empty state and retains cards during r
  await page.evaluate(()=>window.dispatchEvent(new CustomEvent('captain:pending-changed')));
  await expect(page.locator('#no-orders-message')).toBeHidden();release();
  await expect(page.locator('.floor-card')).toHaveCount(1);
+ // Cards paint before optional counts finish. Start the second read after the first settles.
+ await expect(page.locator('#tables-list')).toHaveAttribute('aria-busy','false');
  let finish;const refreshGate=new Promise(r=>finish=r);
  await page.route('**/sales/getTablesWithActiveOrders',async r=>{await refreshGate;await r.fulfill({json:{type:'success',data:{tables:['1']}}});});
  await page.evaluate(()=>{void loadTables();});

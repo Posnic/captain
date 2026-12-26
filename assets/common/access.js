@@ -210,7 +210,7 @@
             // The till can return a plain-text rate limit response before
             // route verification. Preserve that status instead of marking Wi-Fi offline.
             if (res.status === 429) {
-              throw Object.assign(new Error("Server answered 429"), { status: 429 });
+              throw Object.assign(new Error("Try again in a moment."), { status: 429 });
             }
             const data = await res.json();
             if (!res.ok)
