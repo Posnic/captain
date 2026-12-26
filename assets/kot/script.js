@@ -466,6 +466,27 @@ document.addEventListener('click', function (event) {
 
 let tablesLoading = false;
 let tablesRequest = null;
+let floorPollDelay = 10000;
+
+// A read can outlive a table swipe, branch switch, lock or sign-out.
+function floorOwner() {
+    return JSON.stringify([POSNIC.session.shopKey, POSNIC.session.user?.id, localStorage.getItem('branch_id')]);
+}
+function temporaryFloorError(error) {
+    const status = Number(error.status || error.statusCode || 0);
+    return [408, 500, 502, 503, 504].includes(status) ||
+        (!status && ['OFFLINE', 'TIMEOUT'].includes(error.code));
+}
+async function readFloor(request, current) {
+    try {
+        return await request();
+    } catch (error) {
+        if (!temporaryFloorError(error) || !current()) throw error;
+        await new Promise(resolve => setTimeout(resolve, 550 + Math.random() * 350));
+        if (!current() || document.hidden) throw error;
+        return request();
+    }
+}
 function floorCardHeading(name, takeaway = false, detail = {}) {
     if (detail.dine_type === 'Room') {
         return '<div class="floor-name room-heading"><span class="room-type-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 20V10h18v10M3 17h18M5 10V5h14v5M12 5v5"/></svg></span><span class="floor-card-label">' + escapeFloor(window.I18N?.t('Room') || 'Room') + ' ' + escapeFloor(detail.room_number || name) + (detail.venue_name ? '<small translate="no">' + escapeFloor(detail.venue_name) + '</small>' : '') + '</span></div>';
@@ -506,14 +527,17 @@ async function loadTablesNow() {
         // kiosk_selected_branch stores the store_id (MongoDB _id) as a plain string
         const branchId = localStorage.getItem('branch_id') || null;
 
-        const countOwner = POSNIC.session.shopKey, countUser = POSNIC.session.user?.id;
-        const data = await POSNIC.api.post('/sales/getTablesWithActiveOrders', {
+        const owner = floorOwner();
+        const current = () => owner === floorOwner() && POSNIC.session.active && !window.CaptainAccess?.locked;
+        const data = await readFloor(() => POSNIC.api.post('/sales/getTablesWithActiveOrders', {
             branch_id: branchId
-        });
-        
+        }), current);
+        if (!current()) return false;
+
         if (data.type !== 'success' || !data.data) {
             throw new Error(data.message || 'Tables unavailable');
         }
+        floorPollDelay = 10000;
         status.hidden = true;
         container.dataset.loaded='true';
 
@@ -556,12 +580,20 @@ async function loadTablesNow() {
 
         // Older servers only provide ticket counts. Read quantities without
         // mistaking ticket count for item count; keep totals if lookup fails.
+        let overloaded = false;
+        const checkLimit = error => {
+            if (Number(error.status || error.statusCode) === 429) {
+                overloaded = true;
+                floorPollDelay = 60000;
+            }
+        };
         const countItems = async detail => {
             if (Number.isFinite(detail.item_count)) return;
             try {
                 let count = 0;
                 const filters = detail.sale_id ? {_id: detail.sale_id} : {sale_process:'KOT', payment_status:detail.awaiting_close ? 'Paid' : 'Unpaid', table_number:detail.table_number};
                 for (let page=1; page<=20; page++) {
+                    if (overloaded || !current()) return;
                     const response = await POSNIC.api.get('/sales/getListKot?page='+page+'&limit=100&filters='+encodeURIComponent(JSON.stringify(filters))+'&branchId='+encodeURIComponent(branchId || ''));
                     if (response.type !== 'success' || !Array.isArray(response.data?.list)) return;
                     const sales = response.data.list.filter(sale => !sale.floor_closed_at && !['cancelled','canceled'].includes(String(sale.status || '').toLowerCase()));
@@ -569,7 +601,7 @@ async function loadTablesNow() {
                     count += sales.reduce((sum,sale) => sum + FloorView.itemCount(sale.items),0);
                     if (response.data.list.length < 100) { detail.item_count = count; return; }
                 }
-            } catch { /* Unavailable counts are omitted, never invented. */ }
+            } catch (error) { checkLimit(error); }
         };
         const loadPayable = async detail => {
             // Use the same authoritative bill as collection/printing. Never
@@ -577,15 +609,21 @@ async function loadTablesNow() {
             detail.amount = null;
             try {
                 const query = detail.sale_id ? 'saleId='+encodeURIComponent(detail.sale_id)+'&receipt=true' : 'table='+encodeURIComponent(detail.table_number);
-                const bill = await CaptainBill.read('/captain/v1/bill?'+query);
+                if (overloaded || !current()) return;
+                // Optional card totals must not compete with opening the selected table.
+                const bill = await POSNIC.api.get('/captain/v1/bill?'+query);
+                if (!Number.isFinite(detail.item_count) && Array.isArray(bill.lines) &&
+                    bill.lines.length && bill.lines.every(line => Number.isFinite(line?.quantity) && line.quantity > 0)) {
+                    detail.item_count = FloorView.itemCount(bill.lines);
+                }
                 if (!Number.isSafeInteger(bill.totalMinor) || bill.totalMinor < 0) return;
                 const policy = CaptainMoney.snapshot(bill);
                 detail.amount = CaptainMoney.fromMinor(bill.totalMinor, policy);
                 detail.payableLabel = CaptainMoney.format(detail.amount, policy);
-            } catch { /* Omit an unverified total rather than show a subtotal. */ }
+            } catch (error) { checkLimit(error); }
         };
         const takeawayDetails = Array.isArray(data.data.takeaway_orders) ? data.data.takeaway_orders : [];
-        if (branchId !== (localStorage.getItem('branch_id') || null) || countOwner !== POSNIC.session.shopKey || countUser !== POSNIC.session.user?.id || !POSNIC.session.active || window.CaptainAccess?.locked) return;
+        if (!current()) return false;
 
         const card = (name, detail, extraClass) => {
             const awaitingClose = detail?.awaiting_close === true;
@@ -625,8 +663,19 @@ async function loadTablesNow() {
         hideSectionLoader('tables-list');
         const initialCount = document.getElementById('floor-count');
         if (initialCount) initialCount.textContent = (detailed.length + takeawayDetails.length + unassigned.length) + ' open';
-        await Promise.all([...detailed, ...takeawayDetails, ...unassigned].flatMap(detail => [countItems(detail), loadPayable(detail)]));
-        if (branchId !== (localStorage.getItem('branch_id') || null) || countOwner !== POSNIC.session.shopKey || countUser !== POSNIC.session.user?.id || !POSNIC.session.active || window.CaptainAccess?.locked) return;
+        const queue = [...detailed, ...takeawayDetails, ...unassigned];
+        // Keep headroom for interactive requests and the till's route checks.
+        // Manual refresh and order events still run immediately.
+        floorPollDelay = Math.min(90000, 10000 + 5000 * queue.length);
+        const worker = async () => {
+            while (queue.length && current() && !overloaded) {
+                const detail = queue.shift();
+                await loadPayable(detail);
+                if (!overloaded && current()) await countItems(detail);
+            }
+        };
+        await Promise.all([worker(), worker()]);
+        if (!current()) return false;
 
         let html = unassigned.map(detail => card((window.I18N?.t('No table') || 'No table') + ' · ' + detail.number, {...detail, minutes: FloorView.minutesSince(detail.since)})).join('');
         detailed.forEach((detail) => {
@@ -644,6 +693,8 @@ async function loadTablesNow() {
             // sales instead; never open multiple customers as one takeaway.
             for (let page=1; page<=20; page++) {
                 const filters={sale_process:'KOT',payment_status:'Unpaid',dine_type:'Take away'};
+                if (!current()) return false;
+                if (overloaded) throw Object.assign(new Error('Tables unavailable'), {status:429});
                 const response=await POSNIC.api.get('/sales/getListKot?page='+page+'&limit=100&filters='+encodeURIComponent(JSON.stringify(filters))+'&branchId='+encodeURIComponent(branchId || ''));
                 if(response.type!=='success'||!Array.isArray(response.data?.list))throw new Error('Tables unavailable');
                 const rows=response.data.list;
@@ -659,7 +710,7 @@ async function loadTablesNow() {
             }
         }
 
-        if (branchId !== (localStorage.getItem('branch_id') || null) || countOwner !== POSNIC.session.shopKey || countUser !== POSNIC.session.user?.id || !POSNIC.session.active || window.CaptainAccess?.locked) return;
+        if (!current()) return false;
         container.innerHTML = html;
 
         /* One count, said once, so a glance answers "how busy is it". */
@@ -673,6 +724,7 @@ async function loadTablesNow() {
         window.FloorDashboard?.update(data.data);
         return true;
     } catch (error) {
+        floorPollDelay = error.status === 429 ? 60000 : 10000;
         console.error('Error loading tables:', error);
         // Keep the last table view and let background polling recover. A
         // failed request cannot tell us that every table has been settled.
@@ -702,6 +754,7 @@ function openSlidingPanel() {
 // Close sliding panel
 function closeSlidingPanel() {
     if (window.InlineOrderEditor?.active) { void window.OrderEditor.cancel(); return; }
+    clearTimeout(detailRecovery);
     floorDetailRevision++;
     floorDetailLoading = false;
     const panel = document.getElementById('kot-sliding-panel');
@@ -763,10 +816,15 @@ function isTakeawayName(name) {
     return String(name || '').replace(/\s+/g, '').toLowerCase() === 'takeaway';
 }
 
+let detailRecovery;
 let floorDetail = null, floorDetailRevision = 0, floorDetailLoading = false;
 async function selectTable(tableName, takeaway, options = {}) {
     if (window.InlineOrderEditor?.active) return false;
+    clearTimeout(detailRecovery);
     const revision = ++floorDetailRevision;
+    const owner = floorOwner();
+    const current = () => revision === floorDetailRevision && owner === floorOwner() &&
+        POSNIC.session.active && !window.CaptainAccess?.locked;
     floorDetailLoading = true;
     floorDetail = { id: String(tableName), saleId: options.saleId, takeaway: takeaway === true || isTakeawayName(tableName) };
     const isTakeaway = takeaway === true || isTakeawayName(tableName);
@@ -828,11 +886,10 @@ async function selectTable(tableName, takeaway, options = {}) {
         } else {
             filters = options.saleId ? { ...stillOpen, _id: options.saleId } : { ...stillOpen, table_number: tableName };
         }
-        const data = await POSNIC.api.get(
+        const data = await readFloor(() => POSNIC.api.get(
             `/sales/getListKot?page=1&limit=100` +
-            `&filters=${encodeURIComponent(JSON.stringify(filters))}&branchId=${branchId}`);
-        
-        if (revision !== floorDetailRevision) return false;
+            `&filters=${encodeURIComponent(JSON.stringify(filters))}&branchId=${branchId}`), current);
+        if (!current()) return false;
         if (data.type !== 'success' || !Array.isArray(data.data?.list)) throw new Error('Failed to load orders');
         if (data.data.list.length === 0) {
             panelContent.innerHTML = '<div class="empty-kot-message"><i class="fas fa-clipboard-list"></i><p>' +
@@ -868,8 +925,17 @@ async function selectTable(tableName, takeaway, options = {}) {
         if (!options.refresh) panelContent.scrollTop = 0;
         return true;
     } catch (error) {
-        if (revision !== floorDetailRevision) return false;
+        if (!current()) return false;
         console.error('Error loading KOT details:', error);
+        // The floor poll pauses while this panel is open. Recover the selected
+        // ticket once after a longer outage without replaying an order action.
+        if (!options.refresh && (temporaryFloorError(error) || error.status === 429)) {
+            detailRecovery = setTimeout(() => {
+                if (current() && !document.hidden && document.querySelector('#kot-sliding-panel.open')) {
+                    void selectTable(tableName, takeaway, {...options, refresh:true});
+                }
+            }, error.status === 429 ? 60000 : 10000);
+        }
         if (!options.refresh) panelContent.innerHTML = '<div class="empty-kot-message"><i class="fas fa-exclamation-circle"></i><p>Failed to load orders. Please try again.</p></div>';
         return false;
     } finally {
@@ -1090,16 +1156,24 @@ let _kotTablePollInterval = null;
 
 function startKotTablePolling() {
     if (_kotTablePollInterval) return;
-    _kotTablePollInterval = setInterval(async () => {
-        const panel = document.getElementById('kot-sliding-panel');
-        if (panel && panel.classList.contains('open')) return; // skip when panel is open
-        await loadTables();
-    }, 10000);
+    const tick = async () => {
+        try {
+            if (document.hidden || document.querySelector('#kot-sliding-panel.open')) return;
+            await loadTables();
+        } finally {
+            if (_kotTablePollInterval === handle) {
+                _kotTablePollInterval = null;
+                if (!document.hidden) startKotTablePolling();
+            }
+        }
+    };
+    const handle = setTimeout(tick, floorPollDelay);
+    _kotTablePollInterval = handle;
 }
 
 function stopKotTablePolling() {
     if (_kotTablePollInterval) {
-        clearInterval(_kotTablePollInterval);
+        clearTimeout(_kotTablePollInterval);
         _kotTablePollInterval = null;
     }
 }
