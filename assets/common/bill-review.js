@@ -32,7 +32,7 @@
           const status = Number(error.status || error.statusCode || 0);
           // Read-only recovery; payment recording never passes through this helper.
           if (attempt >= 2 || !current() || error.code === "PIN_LOCKED" ||
-              !(!status || [408,409,429,500,502,503,504].includes(status))) throw error;
+              !(!status || [408,409,500,502,503,504].includes(status))) throw error;
           await new Promise(resolve => setTimeout(resolve, 350 * (attempt + 1)));
         }
       }

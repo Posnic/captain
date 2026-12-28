@@ -1169,3 +1169,15 @@ test('expired password-only credentials retain the issuing address for in-place 
  await access.session.start({...f.grant,sessionId:undefined,refreshToken:undefined,expiresAt:1});
  await assert.rejects(access.session.request('/captain/v1/session'),e=>e.code==='CONNECTION_SIGNIN'&&e.base===f.grant.base);
 });
+
+test('plain text throttling during route proof does not force a route switch',async()=>{
+  const f=fixture(),calls=[];
+  const access=createAccess(f.plugin,f.storage,async url=>{
+    calls.push(url);
+    return {ok:false,status:429,json:async()=>{throw new SyntaxError('not JSON')}};
+  },webcrypto);
+  await access.session.start({...f.grant,refreshToken:null,routeKey:'b'.repeat(64),routes:['https://other.example/api']});
+  await assert.rejects(access.session.request('/sales/getListKot?page=1',{method:'GET'}),e=>e.status===429);
+  assert.equal(calls.length,1);
+  assert.ok(calls[0].endsWith('/route-proof'));
+});
